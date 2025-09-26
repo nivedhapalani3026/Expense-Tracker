@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Tracker with Interactive Chart</title>
+<style>
+    body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        margin: 0;
+        padding: 0;
+        background: #f4f7f9;
+        color: #333;
+    }
+    header {
+        background: #4CAF50;
+        color: white;
+        padding: 20px 0;
+        text-align: center;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+    main {
+        max-width: 900px;
+        margin: 20px auto;
+        padding: 20px;
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    form, .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 20px;
+    }
+    input, select, button {
+        padding: 10px;
+        border-radius: 6px;
+        border: 1px solid #ccc;
+        flex: 1;
+        min-width: 120px;
+    }
+    button {
+        background: #4CAF50;
+        color: white;
+        border: none;
+        cursor: pointer;
+        transition: 0.2s;
+    }
+    button:hover {
+        background: #45a049;
+    }
+    h3 {
+        margin-bottom: 15px;
+    }
+    ul {
+        list-style: none;
+        padding-left: 0;
+    }
+    li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px;
+        border-bottom: 1px solid #eee;
+        border-radius: 8px;
+        margin-bottom: 8px;
+        background: #f9f9f9;
+        transition: 0.2s;
+    }
+    li:hover {
+        background: #e9f5f1;
+    }
+    .expense-info {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        flex-wrap: wrap;
+    }
+    .category-badge {
+        padding: 4px 8px;
+        border-radius: 12px;
+        background: #2196F3;
+        color: white;
+        font-size: 0.9em;
+        display: inline-block;
+    }
+    .actions button {
+        padding: 6px 12px;
+        font-size: 0.9em;
+    }
+    canvas {
+        margin-top: 20px;
+        width: 100%;
+        max-width: 400px;
+        display: block;
+        margin-left: auto;
+        margin-right: auto;
+        cursor: pointer;
+    }
+    @media(max-width: 600px){
+        form, .filters {
+            flex-direction: column;
+        }
+        li {
+            flex-direction: column;
+            align-items: flex-start;
+        }
+        .actions {
+            margin-top: 8px;
+        }
+    }
+    #tooltip {
+        position: absolute;
+        background: rgba(0,0,0,0.8);
+        color: #fff;
+        padding: 5px 10px;
+        border-radius: 6px;
+        pointer-events: none;
+        display: none;
+        font-size: 0.9em;
+    }
+</style>
+</head>
+<body>
+<header>
+    <h1>Expense Tracker</h1>
+</header>
+<main>
+    <form id="expense-form">
+        <input type="number" id="amount" placeholder="Amount" required>
+        <input type="text" id="category" placeholder="Category" required>
+        <input type="date" id="date" required>
+        <button type="submit">Add Expense</button>
+    </form>
+
+    <div class="filters">
+        <input type="text" id="filter-category" placeholder="Filter by Category">
+        <input type="date" id="filter-from">
+        <input type="date" id="filter-to">
+        <button id="apply-filter">Apply Filter</button>
+        <button id="clear-filter">Clear Filter</button>
+    </div>
+
+    <h3>Total Expenses: <span id="total">0</span></h3>
+
+    <ul id="expense-list"></ul>
+
+    <canvas id="expense-chart" width="400" height="400"></canvas>
+    <div id="tooltip"></div>
+</main>
+
+<script>
+const expenseForm = document.getElementById('expense-form');
+const amountInput = document.getElementById('amount');
+const categoryInput = document.getElementById('category');
+const dateInput = document.getElementById('date');
+const expenseList = document.getElementById('expense-list');
+const totalDisplay = document.getElementById('total');
+const filterCategory = document.getElementById('filter-category');
+const filterFrom = document.getElementById('filter-from');
+const filterTo = document.getElementById('filter-to');
+const applyFilterBtn = document.getElementById('apply-filter');
+const clearFilterBtn = document.getElementById('clear-filter');
+const canvas = document.getElementById('expense-chart');
+const ctx = canvas.getContext('2d');
+const tooltip = document.getElementById('tooltip');
+
+let expenses = JSON.parse(localStorage.getItem('expenses')) || [];
+let editIndex = -1;
+let chartSlices = [];
+
+// Load session filter
+filterCategory.value = sessionStorage.getItem('filterCategory') || '';
+filterFrom.value = sessionStorage.getItem('filterFrom') || '';
+filterTo.value = sessionStorage.getItem('filterTo') || '';
+
+function saveExpenses() {
+    localStorage.setItem('expenses', JSON.stringify(expenses));
+}
+
+function updateTotal(list) {
+    const total = list.reduce((sum, exp) => sum + Number(exp.amount), 0);
+    totalDisplay.textContent = total.toFixed(2);
+}
+
+function renderExpenses(list) {
+    expenseList.innerHTML = '';
+    list.forEach((exp, index) => {
+        const li = document.createElement('li');
+        const info = document.createElement('div');
+        info.className = 'expense-info';
+        const categoryBadge = document.createElement('span');
+        categoryBadge.className = 'category-badge';
+        categoryBadge.textContent = exp.category;
+        info.appendChild(document.createTextNode(`$${exp.amount} - ${exp.date}`));
+        info.appendChild(categoryBadge);
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.textContent = 'Edit';
+        editBtn.onclick = () => editExpense(index);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.textContent = 'Delete';
+        deleteBtn.onclick = () => deleteExpense(index);
+
+        actions.appendChild(editBtn);
+        actions.appendChild(deleteBtn);
+
+        li.appendChild(info);
+        li.appendChild(actions);
+        expenseList.appendChild(li);
+    });
+    updateTotal(list);
+    drawChart(list);
+}
+
+function addExpense(expense) {
+    expenses.push(expense);
+    saveExpenses();
+    renderExpenses(applyFilters());
+}
+
+function editExpense(index) {
+    editIndex = index;
+    const exp = expenses[index];
+    amountInput.value = exp.amount;
+    categoryInput.value = exp.category;
+    dateInput.value = exp.date;
+}
+
+function deleteExpense(index) {
+    expenses.splice(index, 1);
+    saveExpenses();
+    renderExpenses(applyFilters());
+}
+
+function applyFilters() {
+    let filtered = [...expenses];
+    const cat = filterCategory.value.trim().toLowerCase();
+    const from = filterFrom.value;
+    const to = filterTo.value;
+
+    sessionStorage.setItem('filterCategory', filterCategory.value);
+    sessionStorage.setItem('filterFrom', filterFrom.value);
+    sessionStorage.setItem('filterTo', filterTo.value);
+
+    if (cat) filtered = filtered.filter(e => e.category.toLowerCase().includes(cat));
+    if (from) filtered = filtered.filter(e => e.date >= from);
+    if (to) filtered = filtered.filter(e => e.date <= to);
+
+    return filtered;
+}
+
+// Draw Pie Chart with Hover Data
+function drawChart(list) {
+    const categoryMap = {};
+    list.forEach(exp => {
+        categoryMap[exp.category] = (categoryMap[exp.category] || 0) + Number(exp.amount);
+    });
+    const categories = Object.keys(categoryMap);
+    const amounts = Object.values(categoryMap);
+    const total = amounts.reduce((a,b)=>a+b,0);
+
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    chartSlices = [];
+    let startAngle = 0;
+
+    const colors = [
+        '#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF',
+        '#FF9F40', '#8AC926', '#FF6B6B', '#6A4C93', '#1982C4'
+    ];
+
+    categories.forEach((cat, index) => {
+        const sliceAngle = (amounts[index]/total)*2*Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(canvas.width/2, canvas.height/2);
+        ctx.arc(canvas.width/2, canvas.height/2, canvas.width/2 - 10, startAngle, startAngle + sliceAngle);
+        ctx.closePath();
+        ctx.fillStyle = colors[index % colors.length];
+        ctx.fill();
+
+        chartSlices.push({
+            start: startAngle,
+            end: startAngle + sliceAngle,
+            category: cat,
+            amount: amounts[index],
+            color: colors[index % colors.length]
+        });
+
+        startAngle += sliceAngle;
+    });
+}
+
+// Mouse Hover Tooltip
+canvas.addEventListener('mousemove', function(e){
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left - canvas.width/2;
+    const y = e.clientY - rect.top - canvas.height/2;
+    const angle = Math.atan2(y, x);
+    const distance = Math.sqrt(x*x + y*y);
+    let found = false;
+
+    chartSlices.forEach(slice => {
+        if(distance <= canvas.width/2 - 10){
+            let sliceStart = slice.start;
+            let sliceEnd = slice.end;
+            let mouseAngle = angle < 0 ? angle + 2*Math.PI : angle;
+            if(mouseAngle >= sliceStart && mouseAngle <= sliceEnd){
+                tooltip.style.display = 'block';
+                tooltip.style.left = e.pageX + 10 + 'px';
+                tooltip.style.top = e.pageY + 10 + 'px';
+                tooltip.innerHTML = `<strong>${slice.category}</strong>: $${slice.amount.toFixed(2)}`;
+                found = true;
+            }
+        }
+    });
+    if(!found) tooltip.style.display = 'none';
+});
+canvas.addEventListener('mouseleave', function(){ tooltip.style.display = 'none'; });
+
+expenseForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const expense = {
+        amount: amountInput.value,
+        category: categoryInput.value,
+        date: dateInput.value
+    };
+    if (editIndex >= 0) {
+        expenses[editIndex] = expense;
+        editIndex = -1;
+    } else {
+        addExpense(expense);
+    }
+    amountInput.value = '';
+    categoryInput.value = '';
+    dateInput.value = '';
+    renderExpenses(applyFilters());
+});
+
+applyFilterBtn.addEventListener('click', () => renderExpenses(applyFilters()));
+clearFilterBtn.addEventListener('click', () => {
+    filterCategory.value = '';
+    filterFrom.value = '';
+    filterTo.value = '';
+    sessionStorage.clear();
+    renderExpenses(expenses);
+});
+
+// Initial render
+renderExpenses(applyFilters());
+</script>
+</body>
+</html>
